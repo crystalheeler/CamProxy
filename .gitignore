@@ -1,0 +1,9 @@
+main/secrets.h
+build/
+sdkconfig
+sdkconfig.old
+*.bin
+host/host_api
+__pycache__/
+esphome-backup/
+main/migrate_secrets.h
