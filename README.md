@@ -20,7 +20,7 @@ assume that board. Other ESP32 boards are untested and may not work.
 ## Getting started
 
 1. **Flash** `camproxy-<version>-factory.bin` from the release at offset `0x0` over USB, for
-   example `esptool.py --chip esp32 -p COMx write_flash 0x0 camproxy-1.1.0-factory.bin`, or with a
+   example `esptool.py --chip esp32 -p COMx write_flash 0x0 camproxy-1.1.1-factory.bin`, or with a
    browser-based ESP flasher.
 2. **Set up WiFi.** With no WiFi stored, the board opens an open hotspot named
    `CamProxy-xxxxxx`. Join it and a setup page opens (or browse to `http://192.168.4.1`). Choose
@@ -38,7 +38,7 @@ assume that board. Other ESP32 boards are untested and may not work.
 | 6053 | ESPHome native API: device info, camera entity, restart button, log streaming, BLE raw advertisements, active GATT connections (3 slots). Noise-encrypted once Home Assistant has provisioned the key |
 | 554  | RTSP, any path, e.g. `rtsp://<device>/stream` |
 | 81   | MJPEG stream `/stream`, snapshot `/capture` |
-| 80   | Web: `/`, `/status`, `/capture`, `/snapshot.jpg`; password-protected `/logs`, `POST /update`, `POST /reboot` |
+| 80   | Web: `/`, `/status`, `/capture`, `/snapshot.jpg`; password-protected `/logs`, `/crash`, `POST /update`, `POST /reboot` |
 | 3232 | ESPHome OTA protocol v2 with SHA256 password auth (ESPHome tools and Builder "Install wirelessly" work with the update password) |
 
 Advertises `_esphomelib._tcp`, `_http._tcp` and `_rtsp._tcp` over mDNS.
@@ -48,7 +48,7 @@ Advertises `_esphomelib._tcp`, `_http._tcp` and `_rtsp._tcp` over mDNS.
 - No WiFi password, API key or update password is compiled into the firmware.
 - The API key is set by Home Assistant over an encrypted channel, never typed or sent in the clear.
   Once set, plaintext and zero-key connections are refused.
-- Firmware updates (port 3232 and `/update`), `/reboot` and `/logs` require the update password.
+- Firmware updates (port 3232 and `/update`), `/reboot`, `/logs` and `/crash` require the update password.
   Updates are refused entirely if no update password is set.
 - The camera streams (RTSP, MJPEG, snapshots) are not password-protected; keep the board on a
   trusted network.
@@ -62,6 +62,10 @@ Advertises `_esphomelib._tcp`, `_http._tcp` and `_rtsp._tcp` over mDNS.
 - The camera is stopped during a firmware update (camera DMA during flash writes can crash the
   ESP32) and comes back after the restart.
 - Watchdog reboots: WiFi down 15 minutes, or no API client for 15 minutes.
+- Crash recorder: if the firmware panics, the reason, task, PC and a backtrace are kept in RTC
+  memory, and the log buffer is kept in PSRAM. After the restart they are saved and shown at
+  `/crash` (`/status` shows `crash_recorded`). Decode the backtrace with
+  `xtensa-esp32-elf-addr2line -pfiaC -e build/camproxy.elf <addresses>` from the same build.
 
 ## Updating over WiFi
 

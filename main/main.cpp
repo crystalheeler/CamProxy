@@ -20,6 +20,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "logbuf.h"
+#include "crashlog.h"
 #include "mdns.h"
 #include "noise.h"
 #include "nvs_flash.h"
@@ -32,7 +33,7 @@
 
 static const char *TAG = "main";
 
-#define FW_VERSION "1.1.0"
+#define FW_VERSION "1.1.1"
 static settings::Settings g_set;  // loaded from NVS at boot
 #define NODE_NAME (g_set.node_name.c_str())
 #define FRIENDLY_NAME (g_set.friendly_name.c_str())
@@ -106,13 +107,13 @@ std::string json() {
            "{\"name\":\"%s\",\"version\":\"%s\",\"build\":\"%s %s\",\"uptime_s\":%u,\"reset_reason\":%d,"
            "\"ota_state\":%d,\"valid\":%s,\"partition\":\"%s\",\"ip\":\"%s\",\"mac\":\"%s\",\"wifi_rssi\":%d,"
            "\"wifi_disconnects\":%u,\"heap_internal\":%u,\"heap_internal_min\":%u,\"heap_psram\":%u,"
-           "\"api_clients\":%u,\"api_hellos\":%u,",
+           "\"api_clients\":%u,\"api_hellos\":%u,\"crash_recorded\":%s,",
            NODE_NAME, FW_VERSION, __DATE__, __TIME__, (unsigned) (millis() / 1000), (int) esp_reset_reason(),
            (int) st, g_valid ? "true" : "false", esp_ota_get_running_partition()->label, g_ip, g_mac.c_str(), rssi,
            (unsigned) g_wifi_disconnects, (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
            (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned) (g_api ? g_api->client_count() : 0),
-           (unsigned) (g_api ? g_api->hellos() : 0));
+           (unsigned) (g_api ? g_api->hellos() : 0), crashlog::report().empty() ? "false" : "true");
   std::string s = buf;
   s += "\"ble\":" + ble::status_json() + ",\"camera\":" + cam::status_json() + ",\"streams\":" +
        streams::status_json() + "}";
@@ -244,6 +245,7 @@ extern "C" void app_main(void) {
     nvs_flash_init();
   }
 
+  crashlog::boot();
   settings::migrate_from_build();
   settings::load(g_set);
   ESP_LOGI(TAG, "device %s, wifi %s, api key %s, update password %s", g_set.node_name.c_str(),

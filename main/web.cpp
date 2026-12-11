@@ -8,6 +8,7 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "logbuf.h"
+#include "crashlog.h"
 #include "ota.h"
 #include "status.h"
 #include "mbedtls/base64.h"
@@ -56,6 +57,14 @@ static esp_err_t h_status(httpd_req_t *req) {
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   return httpd_resp_send(req, j.data(), j.size());
+}
+
+static esp_err_t h_crash(httpd_req_t *req) {
+  if (!authorized(req)) return ESP_OK;
+  std::string t = crashlog::report();
+  if (t.empty()) t = "no crash recorded\n";
+  httpd_resp_set_type(req, "text/plain; charset=utf-8");
+  return httpd_resp_send(req, t.data(), t.size());
 }
 
 static esp_err_t h_logs(httpd_req_t *req) {
@@ -135,6 +144,7 @@ void start() {
       {"/", HTTP_GET, h_root, nullptr},
       {"/status", HTTP_GET, h_status, nullptr},
       {"/logs", HTTP_GET, h_logs, nullptr},
+      {"/crash", HTTP_GET, h_crash, nullptr},
       {"/capture", HTTP_GET, h_capture, nullptr},
       {"/snapshot.jpg", HTTP_GET, h_capture, nullptr},
       {"/jpg", HTTP_GET, h_capture, nullptr},

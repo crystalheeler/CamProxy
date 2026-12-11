@@ -9,13 +9,23 @@
 #include "api_server.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_attr.h"
 
 namespace logbuf {
 
-static size_t RING = 16384;
+// The ring lives in no-init PSRAM so the lines before a crash survive the reset (see crashlog).
+static constexpr size_t RING = 16384;
+static constexpr uint32_t RING_MAGIC = 0x106B0F0Fu;
+struct Persist {
+  uint32_t magic;
+  uint32_t head;
+  uint32_t wrapped;
+  char data[RING];
+};
+static EXT_RAM_NOINIT_ATTR Persist g_p;
 static char *g_ring = nullptr;
-static size_t g_head = 0;
 static bool g_wrapped = false;
+static std::string g_prev;
 static std::mutex g_mu;
 static vprintf_like_t g_orig = nullptr;
 static api::Server *g_srv = nullptr;
@@ -33,10 +43,11 @@ static int hook(const char *fmt, va_list ap) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_ring) {
       for (size_t i = 0; i < len; i++) {
-        g_ring[g_head++] = line[i];
-        if (g_head == RING) {
-          g_head = 0;
+        g_ring[g_p.head++] = line[i];
+        if (g_p.head == RING) {
+          g_p.head = 0;
           g_wrapped = true;
+          g_p.wrapped = 1;
         }
       }
     }
@@ -65,22 +76,31 @@ static int hook(const char *fmt, va_list ap) {
 }
 
 void install() {
-  g_ring = static_cast<char *>(heap_caps_malloc(RING, MALLOC_CAP_SPIRAM));
-  if (!g_ring) {
-    RING = 4096;
-    g_ring = static_cast<char *>(malloc(RING));
+  if (g_p.magic == RING_MAGIC && g_p.head < RING) {
+    if (g_p.wrapped) {
+      g_prev.assign(g_p.data + g_p.head, RING - g_p.head);
+      g_prev.append(g_p.data, g_p.head);
+    } else {
+      g_prev.assign(g_p.data, g_p.head);
+    }
   }
+  g_p.magic = RING_MAGIC;
+  g_p.head = 0;
+  g_p.wrapped = 0;
+  g_ring = g_p.data;
   g_orig = esp_log_set_vprintf(hook);
 }
+
+std::string previous() { return g_prev; }
 
 void attach(api::Server *srv) { g_srv = srv; }
 
 std::string dump() {
   std::lock_guard<std::mutex> lk(g_mu);
   if (!g_ring) return "";
-  if (!g_wrapped) return std::string(g_ring, g_head);
-  std::string s(g_ring + g_head, RING - g_head);
-  s.append(g_ring, g_head);
+  if (!g_wrapped) return std::string(g_ring, g_p.head);
+  std::string s(g_ring + g_p.head, RING - g_p.head);
+  s.append(g_ring, g_p.head);
   return s;
 }
 
