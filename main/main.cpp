@@ -33,7 +33,7 @@
 
 static const char *TAG = "main";
 
-#define FW_VERSION "1.1.1"
+#define FW_VERSION "1.1.2"
 static settings::Settings g_set;  // loaded from NVS at boot
 #define NODE_NAME (g_set.node_name.c_str())
 #define FRIENDLY_NAME (g_set.friendly_name.c_str())
@@ -50,6 +50,7 @@ static char g_ip[16] = "";
 static std::string g_mac;
 static api::Server *g_api = nullptr;
 static bool g_valid = false;
+static esp_ota_img_states_t g_ota_state = ESP_OTA_IMG_UNDEFINED;  // read once at boot, before the camera starts
 static bool g_mdns_started = false;
 
 // ---------------- API backend ----------------
@@ -78,7 +79,9 @@ class Backend : public api::Backend {
     }
   }
   bool save_api_key(const uint8_t *key) override {
+    cam::suspend();  // NVS write: keep camera DMA off while the flash cache is disabled
     bool ok = settings::save_api_key(key);
+    cam::resume();
     if (ok) {
       g_set.has_api_key = true;
       memcpy(g_set.api_key, key, 32);
@@ -100,8 +103,7 @@ std::string friendly_name() { return FRIENDLY_NAME; }
 std::string json() {
   wifi_ap_record_t ap = {};
   int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
-  esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
-  esp_ota_get_state_partition(esp_ota_get_running_partition(), &st);
+  esp_ota_img_states_t st = g_ota_state;
   char buf[512];
   snprintf(buf, sizeof(buf),
            "{\"name\":\"%s\",\"version\":\"%s\",\"build\":\"%s %s\",\"uptime_s\":%u,\"reset_reason\":%d,"
@@ -202,15 +204,20 @@ static void mdns_start() {
 
 static void check_health(uint32_t now) {
   static uint32_t no_api_since = 0;
-  esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
-  esp_ota_get_state_partition(esp_ota_get_running_partition(), &st);
+  // Use the state read once at boot: reading otadata maps flash, which briefly disables the cache, and the
+  // camera DMA interrupt can then fault ("Cache error" panic). 1.1.1 did this twice a second.
+  esp_ota_img_states_t st = g_ota_state;
   bool pending = (st == ESP_OTA_IMG_PENDING_VERIFY);
   if (!g_valid) {
     // New image: confirm it only once WiFi works and Home Assistant has completed an API handshake
     // (or WiFi has been up for 5 minutes). Otherwise restart, and the bootloader rolls back.
     bool ok = g_wifi_up && (g_api->hellos() > 0 || now > 300000);
     if (ok) {
-      if (pending) esp_ota_mark_app_valid_cancel_rollback();
+      if (pending) {
+        cam::suspend();  // otadata write: keep camera DMA off while the flash cache is disabled
+        if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) g_ota_state = ESP_OTA_IMG_VALID;
+        cam::resume();
+      }
       g_valid = true;
       ESP_LOGI(TAG, "firmware marked valid (ota state was %d)", (int) st);
     } else if (pending && now > 420000) {
@@ -246,6 +253,7 @@ extern "C" void app_main(void) {
   }
 
   crashlog::boot();
+  esp_ota_get_state_partition(esp_ota_get_running_partition(), &g_ota_state);
   settings::migrate_from_build();
   settings::load(g_set);
   ESP_LOGI(TAG, "device %s, wifi %s, api key %s, update password %s", g_set.node_name.c_str(),

@@ -89,7 +89,7 @@ static const char *reset_name(esp_reset_reason_t r) {
     case ESP_RST_PANIC: return "panic";
     case ESP_RST_INT_WDT: return "interrupt watchdog";
     case ESP_RST_TASK_WDT: return "task watchdog";
-    case ESP_RST_WDT: return "other watchdog";
+    case ESP_RST_WDT: return "RTC watchdog or RST button";
     case ESP_RST_BROWNOUT: return "brownout";
     default: return "other";
   }

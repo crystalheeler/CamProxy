@@ -27,6 +27,8 @@ static uint32_t g_frames = 0, g_errors = 0;
 static float g_fps = 0;
 static volatile bool g_suspend_req = false;
 static volatile bool g_suspended = false;
+static volatile bool g_resume_req = false;
+static camera_config_t g_cfg = {};
 
 static int64_t now_us() { return esp_timer_get_time(); }
 
@@ -38,6 +40,12 @@ void suspend() {
   if (!g_ok || g_suspended) return;
   g_suspend_req = true;
   for (int i = 0; i < 40 && !g_suspended; i++) vTaskDelay(pdMS_TO_TICKS(50));
+}
+
+void resume() {
+  if (!g_suspended) return;
+  g_resume_req = true;
+  for (int i = 0; i < 60 && g_suspended; i++) vTaskDelay(pdMS_TO_TICKS(50));
 }
 uint16_t width() { return g_w; }
 uint16_t height() { return g_h; }
@@ -51,9 +59,16 @@ static void task(void *) {
       // the flash cache is disabled can trip the interrupt watchdog. Restart restores it.
       esp_camera_deinit();
       g_ok = false;
+      g_suspend_req = false;
       g_suspended = true;
-      ESP_LOGW(TAG, "camera stopped for firmware update");
-      for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
+      ESP_LOGW(TAG, "camera stopped for a flash write");
+      while (!g_resume_req) vTaskDelay(pdMS_TO_TICKS(20));
+      g_resume_req = false;
+      esp_err_t err = esp_camera_init(&g_cfg);
+      g_ok = err == ESP_OK;
+      g_suspended = false;
+      ESP_LOGW(TAG, "camera restarted: %s", esp_err_to_name(err));
+      continue;
     }
     if (now_us() > g_demand_until) {
       vTaskDelay(pdMS_TO_TICKS(50));
@@ -125,6 +140,7 @@ bool start() {
   c.fb_count = 2;
   c.fb_location = CAMERA_FB_IN_PSRAM;
   c.grab_mode = CAMERA_GRAB_LATEST;
+  g_cfg = c;
   esp_err_t err = esp_camera_init(&c);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "camera init failed: %s", esp_err_to_name(err));
