@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "logbuf.h"
 #include "crashlog.h"
+#include "hangwatch.h"
 #include "ota.h"
 #include "status.h"
 #include "mbedtls/base64.h"
@@ -126,6 +127,17 @@ static esp_err_t h_reboot(httpd_req_t *req) {
   return ESP_OK;
 }
 
+// Testing the hang watchdog: POST /testhang (main loop) or /testhang?net (network task). The board
+// freezes on purpose and the watchdog should restart it within about 1.5 minutes.
+static esp_err_t h_testhang(httpd_req_t *req) {
+  if (!authorized(req)) return ESP_OK;
+  char q[16] = {0};
+  bool net = httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK && strncmp(q, "net", 3) == 0;
+  httpd_resp_sendstr(req, net ? "blocking the network task\n" : "blocking the main loop\n");
+  hangwatch::test_hang(net);
+  return ESP_OK;
+}
+
 void start() {
   httpd_handle_t srv = nullptr;
   httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
@@ -150,6 +162,7 @@ void start() {
       {"/jpg", HTTP_GET, h_capture, nullptr},
       {"/update", HTTP_POST, h_update, nullptr},
       {"/reboot", HTTP_POST, h_reboot, nullptr},
+      {"/testhang", HTTP_POST, h_testhang, nullptr},
   };
   for (auto &u : uris) httpd_register_uri_handler(srv, &u);
   ESP_LOGI(TAG, "web server on 80");

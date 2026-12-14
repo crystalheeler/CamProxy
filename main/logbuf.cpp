@@ -91,6 +91,22 @@ void install() {
   g_orig = esp_log_set_vprintf(hook);
 }
 
+// Used by the hang watchdog, which must not wait on a lock another (stuck) task may hold.
+void raw(const char *s, size_t n) {
+  bool locked = g_mu.try_lock();
+  if (g_ring) {
+    for (size_t i = 0; i < n; i++) {
+      g_ring[g_p.head++] = s[i];
+      if (g_p.head == RING) {
+        g_p.head = 0;
+        g_wrapped = true;
+        g_p.wrapped = 1;
+      }
+    }
+  }
+  if (locked) g_mu.unlock();
+}
+
 std::string previous() { return g_prev; }
 
 void attach(api::Server *srv) { g_srv = srv; }

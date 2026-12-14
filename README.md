@@ -20,7 +20,7 @@ assume that board. Other ESP32 boards are untested and may not work.
 ## Getting started
 
 1. **Flash** `camproxy-<version>-factory.bin` from the release at offset `0x0` over USB, for
-   example `esptool.py --chip esp32 -p COMx write_flash 0x0 camproxy-1.1.1-factory.bin`, or with a
+   example `esptool.py --chip esp32 -p COMx write_flash 0x0 camproxy-1.1.3-factory.bin`, or with a
    browser-based ESP flasher.
 2. **Set up WiFi.** With no WiFi stored, the board opens an open hotspot named
    `CamProxy-xxxxxx`. Join it and a setup page opens (or browse to `http://192.168.4.1`). Choose
@@ -38,7 +38,7 @@ assume that board. Other ESP32 boards are untested and may not work.
 | 6053 | ESPHome native API: device info, camera entity, restart button, log streaming, BLE raw advertisements, active GATT connections (3 slots). Noise-encrypted once Home Assistant has provisioned the key |
 | 554  | RTSP, any path, e.g. `rtsp://<device>/stream` |
 | 81   | MJPEG stream `/stream`, snapshot `/capture` |
-| 80   | Web: `/`, `/status`, `/capture`, `/snapshot.jpg`; password-protected `/logs`, `/crash`, `POST /update`, `POST /reboot` |
+| 80   | Web: `/`, `/status`, `/capture`, `/snapshot.jpg`; password-protected `/logs`, `/crash`, `POST /update`, `POST /reboot`, `POST /testhang` |
 | 3232 | ESPHome OTA protocol v2 with SHA256 password auth (ESPHome tools and Builder "Install wirelessly" work with the update password) |
 
 Advertises `_esphomelib._tcp`, `_http._tcp` and `_rtsp._tcp` over mDNS.
@@ -66,6 +66,12 @@ Advertises `_esphomelib._tcp`, `_http._tcp` and `_rtsp._tcp` over mDNS.
   memory, and the log buffer is kept in PSRAM. After the restart they are saved and shown at
   `/crash` (`/status` shows `crash_recorded`). Decode the backtrace with
   `xtensa-esp32-elf-addr2line -pfiaC -e build/camproxy.elf <addresses>` from the same build.
+- Hang watchdog (1.1.3): a separate task checks that the main loop and the network stack (lwIP's
+  tiT task) keep running. If either is silent for a minute, it writes every task's state and
+  backtrace into the log and restarts the board through the crash recorder, so `/crash` shows which
+  task was stuck and where. The log also gets an "alive" line every 10 minutes.
+  `POST /testhang` (main loop) or `POST /testhang?net` (network task) freezes the board on purpose
+  to test this; it restarts within about 1.5 minutes.
 
 ## Updating over WiFi
 

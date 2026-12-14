@@ -31,13 +31,14 @@ struct Record {
   uint32_t uptime_s;
   uint32_t n;
   uint32_t bt[DEPTH];
-  char reason[64];
+  char reason[96];
   char task[16];
   uint32_t magic2;
 };
 static RTC_NOINIT_ATTR Record g_rec;
 static std::string g_report;
 
+extern "C" char *g_panic_abort_details;
 extern "C" void __real_esp_panic_handler(panic_info_t *info);
 static inline uint32_t fix_pc(uint32_t pc) {
   return (pc & 0x80000000) ? ((pc & 0x3fffffff) | 0x40000000) : pc;
@@ -50,9 +51,11 @@ extern "C" IRAM_ATTR void __wrap_esp_panic_handler(panic_info_t *info) {
   r.exception = info->exception;
   r.uptime_s = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
   r.reason[0] = 0;
-  if (info->reason) {
+  // abort()/esp_system_abort() (the hang watchdog) arrive as "IllegalInstruction"; their text is in the details.
+  const char *why = g_panic_abort_details ? g_panic_abort_details : info->reason;
+  if (why) {
     size_t i = 0;
-    for (; i < sizeof(r.reason) - 1 && info->reason[i]; i++) r.reason[i] = info->reason[i];
+    for (; i < sizeof(r.reason) - 1 && why[i]; i++) r.reason[i] = why[i];
     r.reason[i] = 0;
   }
   const char *tn = pcTaskGetName(nullptr);
@@ -103,7 +106,7 @@ void boot() {
   g_rec.magic = 0;
   if (crashed) {
     std::string s;
-    char b[200];
+    char b[320];
     snprintf(b, sizeof(b), "reset reason: %s (%d)\n", reset_name(rr), (int) rr);
     s += b;
     if (have_rec) {
@@ -118,11 +121,12 @@ void boot() {
       s += "\n";
     }
     std::string prev = logbuf::previous();
-    if (prev.size() > 3000) prev = prev.substr(prev.size() - 3000);
+    if (prev.size() > 7000) prev = prev.substr(prev.size() - 7000);  // room for a hang watchdog task dump
     s += "--- last log lines before the crash ---\n" + prev;
     nvs_handle_t h;
     if (nvs_open("camproxy", NVS_READWRITE, &h) == ESP_OK) {
-      nvs_set_str(h, "lastcrash", s.c_str());
+      nvs_erase_key(h, "lastcrash");  // up to 1.1.2 this was a string (max 4000 bytes); now a blob
+      nvs_set_blob(h, "lastcrash", s.data(), s.size());
       nvs_commit(h);
       nvs_close(h);
     }
@@ -132,7 +136,10 @@ void boot() {
   nvs_handle_t h;
   if (nvs_open("camproxy", NVS_READONLY, &h) == ESP_OK) {
     size_t len = 0;
-    if (nvs_get_str(h, "lastcrash", nullptr, &len) == ESP_OK && len > 1) {
+    if (nvs_get_blob(h, "lastcrash", nullptr, &len) == ESP_OK && len > 0) {
+      g_report.resize(len);
+      nvs_get_blob(h, "lastcrash", &g_report[0], &len);
+    } else if (nvs_get_str(h, "lastcrash", nullptr, &len) == ESP_OK && len > 1) {
       g_report.resize(len);
       nvs_get_str(h, "lastcrash", &g_report[0], &len);
       g_report.resize(len - 1);

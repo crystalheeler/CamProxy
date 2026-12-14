@@ -21,6 +21,7 @@
 #include "freertos/task.h"
 #include "logbuf.h"
 #include "crashlog.h"
+#include "hangwatch.h"
 #include "mdns.h"
 #include "noise.h"
 #include "nvs_flash.h"
@@ -33,7 +34,7 @@
 
 static const char *TAG = "main";
 
-#define FW_VERSION "1.1.2"
+#define FW_VERSION "1.1.3"
 static settings::Settings g_set;  // loaded from NVS at boot
 #define NODE_NAME (g_set.node_name.c_str())
 #define FRIENDLY_NAME (g_set.friendly_name.c_str())
@@ -316,17 +317,25 @@ extern "C" void app_main(void) {
 
   uint32_t last_tick = 0;
   bool api_started = false;
+  hangwatch::start();
   for (;;) {
     uint32_t now = millis();
     if (!api_started) {
+      hangwatch::beat("api start");
       api_started = server.start();
       if (!api_started) vTaskDelay(pdMS_TO_TICKS(500));
     }
-    if (g_wifi_up && !g_mdns_started) mdns_start();
+    if (g_wifi_up && !g_mdns_started) {
+      hangwatch::beat("mdns start");
+      mdns_start();
+    }
+    hangwatch::beat("api loop");
     server.loop_once(20);
     if (now - last_tick >= 500) {
       last_tick = now;
+      hangwatch::beat("ble tick");
       ble::tick(now);
+      hangwatch::beat("health check");
       check_health(now);
     }
   }
