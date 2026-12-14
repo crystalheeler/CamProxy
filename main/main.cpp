@@ -34,7 +34,7 @@
 
 static const char *TAG = "main";
 
-#define FW_VERSION "1.1.3"
+#define FW_VERSION "1.1.4"
 static settings::Settings g_set;  // loaded from NVS at boot
 #define NODE_NAME (g_set.node_name.c_str())
 #define FRIENDLY_NAME (g_set.friendly_name.c_str())

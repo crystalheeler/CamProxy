@@ -20,7 +20,7 @@ assume that board. Other ESP32 boards are untested and may not work.
 ## Getting started
 
 1. **Flash** `camproxy-<version>-factory.bin` from the release at offset `0x0` over USB, for
-   example `esptool.py --chip esp32 -p COMx write_flash 0x0 camproxy-1.1.3-factory.bin`, or with a
+   example `esptool.py --chip esp32 -p COMx write_flash 0x0 camproxy-1.1.4-factory.bin`, or with a
    browser-based ESP flasher.
 2. **Set up WiFi.** With no WiFi stored, the board opens an open hotspot named
    `CamProxy-xxxxxx`. Join it and a setup page opens (or browse to `http://192.168.4.1`). Choose

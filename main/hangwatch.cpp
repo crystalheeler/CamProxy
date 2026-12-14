@@ -6,6 +6,7 @@
 #include "esp_attr.h"
 #include "esp_debug_helpers.h"
 #include "esp_heap_caps.h"
+#include "esp_memory_utils.h"
 #include "esp_private/freertos_debug.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -86,13 +87,15 @@ static void dump_tasks() {
     eTaskState st = running ? eRunning : eTaskGetState(h);
     pos += snprintf(g_dump + pos, sizeof(g_dump) - pos, "  %-12s %c p%-2u", name ? name : "?", state_char(st),
                     (unsigned) uxTaskPriorityGet(h));
-    if (!running) {
+    if (!running && esp_stack_ptr_is_sane(reinterpret_cast<uint32_t>(g_snap[i].pxTopOfStack))) {
       const XtExcFrame *f = reinterpret_cast<const XtExcFrame *>(g_snap[i].pxTopOfStack);
       esp_backtrace_frame_t fr = {static_cast<uint32_t>(f->pc), static_cast<uint32_t>(f->a1),
                                   static_cast<uint32_t>(f->a0), nullptr};
       int d = 0;
       pos += snprintf(g_dump + pos, sizeof(g_dump) - pos, " %08x", (unsigned) fix_pc(fr.pc));
-      while (++d < DEPTH && fr.next_pc && esp_backtrace_get_next_frame(&fr) && pos < sizeof(g_dump) - 12)
+      // Only follow frames whose stack pointer is plausible (1.1.3 faulted on a task with sp 0).
+      while (++d < DEPTH && fr.next_pc && esp_stack_ptr_is_sane(fr.sp) && esp_backtrace_get_next_frame(&fr) &&
+             pos < sizeof(g_dump) - 12)
         pos += snprintf(g_dump + pos, sizeof(g_dump) - pos, " %08x", (unsigned) fix_pc(fr.pc));
     }
     pos += snprintf(g_dump + pos, sizeof(g_dump) - pos, "\n");
@@ -117,13 +120,17 @@ static void task(void *) {
   uint32_t last_probe = 0, last_alive = now_ms();
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(1000));
+    // Read the beats before the clock: the main loop and tiT run on the other core and can stamp a
+    // time later than "now" (1.1.3 read them afterwards, got a negative age that wrapped to ~49 days
+    // and restarted healthy boards).
+    uint32_t main_t = g_main_ms, net_t = g_net_ms;
     uint32_t now = now_ms();
+    uint32_t main_age = static_cast<int32_t>(now - main_t) > 0 ? now - main_t : 0;
+    uint32_t net_age = static_cast<int32_t>(now - net_t) > 0 ? now - net_t : 0;
     if (now - last_probe >= NET_PROBE_MS) {
       last_probe = now;
       tcpip_try_callback(net_probe, nullptr);  // never blocks; if tiT is stuck the answer never comes
     }
-    uint32_t main_age = now - g_main_ms;
-    uint32_t net_age = now - g_net_ms;
     if (now - last_alive >= ALIVE_LOG_MS) {
       last_alive = now;
       char b[160];
